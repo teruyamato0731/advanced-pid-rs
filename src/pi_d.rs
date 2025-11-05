@@ -16,7 +16,7 @@
 //!
 //! println!("{}", pid.update(target, actual, dt));
 //! ```
-use crate::{config::AntiWindup, PidState};
+use crate::{config::AntiWindup, filter::DerivativeFilterRuntime, PidState};
 
 use super::FloatType;
 use super::PidConfig;
@@ -29,6 +29,7 @@ pub struct PiD {
     i_term: FloatType,
     pre_actual: FloatType,
     state: PidState,
+    derivative_filter: DerivativeFilterRuntime,
 }
 
 impl Default for PiD {
@@ -41,11 +42,13 @@ impl Default for PiD {
 impl PidController for PiD {
     /// Creates a new `PiD` with the specified configuration.
     fn new(config: PidConfig) -> Self {
+        let filter_cfg = config.derivative_filter;
         Self {
             config,
             i_term: 0.0,
             pre_actual: FloatType::NAN,
             state: PidState::default(),
+            derivative_filter: DerivativeFilterRuntime::new(filter_cfg),
         }
     }
 
@@ -53,18 +56,21 @@ impl PidController for PiD {
     /// Returns the controller output.
     fn update(&mut self, set_point: FloatType, actual: FloatType, dt: FloatType) -> FloatType {
         let previous_output = self.state.output;
+        self.derivative_filter
+            .update_cfg(self.config.derivative_filter);
         let error = set_point - actual;
         let mut integrator = self.i_term + error * dt;
         integrator = clamp_integral(integrator, self.config.integral_min, self.config.integral_max);
-        let d_term = if self.pre_actual.is_nan() || dt == 0.0 {
+        let d_raw = if self.pre_actual.is_nan() || dt == 0.0 {
             0.0
         } else {
             (actual - self.pre_actual) / dt
         };
+        let d_filt = self.derivative_filter.apply(d_raw, dt);
         let p_contrib = self.config.gain.kp * error;
         let ki = self.config.gain.ki;
         let kd = self.config.gain.kd;
-        let mut u_unsat = p_contrib + ki * integrator - kd * d_term;
+        let mut u_unsat = p_contrib + ki * integrator - kd * d_filt;
         let mut u_sat = u_unsat.clamp(self.config.min, self.config.max);
         let mut anti_windup_applied = false;
         match self.config.anti_windup {
@@ -74,7 +80,7 @@ impl PidController for PiD {
                     let delta_i = integrator - self.i_term;
                     if (u_unsat - u_sat) * (ki * delta_i) > 0.0 {
                         integrator = clamp_integral(self.i_term, self.config.integral_min, self.config.integral_max);
-                        u_unsat = p_contrib + ki * integrator - kd * d_term;
+                        u_unsat = p_contrib + ki * integrator - kd * d_filt;
                         u_sat = u_unsat.clamp(self.config.min, self.config.max);
                         anti_windup_applied = true;
                     }
@@ -88,7 +94,7 @@ impl PidController for PiD {
                         self.config.integral_min,
                         self.config.integral_max,
                     );
-                    u_unsat = p_contrib + ki * integrator - kd * d_term;
+                    u_unsat = p_contrib + ki * integrator - kd * d_filt;
                     u_sat = u_unsat.clamp(self.config.min, self.config.max);
                     anti_windup_applied = true;
                 }
@@ -103,13 +109,13 @@ impl PidController for PiD {
             error,
             p_term: p_contrib,
             i_term: ki * integrator,
-            d_term: -kd * d_term,
+            d_term: -kd * d_filt,
             unsaturated_output: u_unsat,
             output: u_sat,
             saturated,
             integrator,
-            derivative_raw: d_term,
-            derivative_filtered: d_term,
+            derivative_raw: d_raw,
+            derivative_filtered: d_filt,
             delta_output: u_sat - previous_output,
             dt,
             anti_windup_applied,
@@ -180,6 +186,16 @@ mod tests {
         assert_eq!(output, 0.0);
         let output = pid.update(1.0, 1.0, 1.0);
         assert_eq!(output, -1.0);
+    }
+
+    #[test]
+    fn test_pi_d_derivative_filter() {
+        let config = PidConfig::new(0.0, 0.0, 1.0).with_derivative_filter_hz(10.0);
+        let mut pid = PiD::new(config);
+        let _ = pid.update(0.0, 0.0, 0.1);
+        let _ = pid.update(0.0, 1.0, 0.1);
+        let state = pid.state();
+        assert!(state.derivative_filtered.abs() < state.derivative_raw.abs());
     }
 
     #[test]

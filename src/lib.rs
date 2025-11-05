@@ -79,6 +79,7 @@ type FloatType = f64;
 pub mod prelude;
 
 pub mod config;
+mod filter;
 pub mod i_pd;
 pub mod pi_d;
 pub mod pid;
@@ -88,8 +89,8 @@ pub mod vel_pid;
 pub type PidGain = config::Gain;
 /// Type alias for [PID configuration](config::Config).
 pub type PidConfig = config::Config;
-/// Re-export of [`config::AntiWindup`] for configuring integrator protection.
-pub use crate::config::AntiWindup;
+/// Re-export of filter and anti-windup configuration helpers.
+pub use crate::config::{AntiWindup, DerivativeFilter};
 
 /// Snapshot of the most recent PID step, suitable for telemetry or debugging.
 #[derive(Clone, Copy, Debug, Default)]

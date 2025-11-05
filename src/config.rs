@@ -44,6 +44,42 @@ impl Default for AntiWindup {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DerivativeFilter {
+    None,
+    FirstOrder { cutoff_hz: FloatType },
+    SecondOrder { cutoff_hz: FloatType, q: FloatType },
+    Notch { center_hz: FloatType, q: FloatType },
+}
+
+impl DerivativeFilter {
+    pub fn first_order(cutoff_hz: FloatType) -> Self {
+        if cutoff_hz.is_finite() && cutoff_hz > 0.0 {
+            Self::FirstOrder { cutoff_hz }
+        } else {
+            Self::None
+        }
+    }
+
+    pub fn second_order(cutoff_hz: FloatType, q: FloatType) -> Self {
+        if cutoff_hz.is_finite() && cutoff_hz > 0.0 {
+            let q = if q.is_finite() && q > 0.0 { q } else { 0.707 };
+            Self::SecondOrder { cutoff_hz, q }
+        } else {
+            Self::None
+        }
+    }
+
+    pub fn notch(center_hz: FloatType, q: FloatType) -> Self {
+        if center_hz.is_finite() && center_hz > 0.0 {
+            let q = if q.is_finite() && q > 0.0 { q } else { 5.0 };
+            Self::Notch { center_hz, q }
+        } else {
+            Self::None
+        }
+    }
+}
+
 /// `Config` holds a [`Gain`] and also provides optional limits for the controller output and integrator.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -53,6 +89,7 @@ pub struct Config {
     pub integral_min: FloatType,
     pub integral_max: FloatType,
     pub anti_windup: AntiWindup,
+    pub derivative_filter: DerivativeFilter,
 }
 
 impl Default for Config {
@@ -64,6 +101,7 @@ impl Default for Config {
             integral_min: FloatType::NEG_INFINITY,
             integral_max: FloatType::INFINITY,
             anti_windup: AntiWindup::default(),
+            derivative_filter: DerivativeFilter::None,
         }
     }
 }
@@ -98,6 +136,20 @@ impl Config {
             ..self
         }
     }
+
+    /// Returns a new `Config` with the specified derivative filter configuration.
+    pub fn with_derivative_filter(self, filter: DerivativeFilter) -> Self {
+        Self {
+            derivative_filter: filter,
+            ..self
+        }
+    }
+
+    /// Backwards-compatible helper for configuring a first-order derivative filter.
+    /// Set to 0 to disable filtering.
+    pub fn with_derivative_filter_hz(self, cutoff_hz: FloatType) -> Self {
+        self.with_derivative_filter(DerivativeFilter::first_order(cutoff_hz))
+    }
 }
 
 impl From<Gain> for Config {
@@ -130,6 +182,7 @@ mod tests {
         assert_eq!(config.gain.kd, 0.1);
         assert_eq!(config.min, FloatType::NEG_INFINITY);
         assert_eq!(config.max, FloatType::INFINITY);
+        assert_eq!(config.derivative_filter, DerivativeFilter::None);
     }
 
     #[test]
@@ -143,6 +196,7 @@ mod tests {
         assert_eq!(config.integral_min, FloatType::NEG_INFINITY);
         assert_eq!(config.integral_max, FloatType::INFINITY);
         assert_eq!(config.anti_windup, AntiWindup::None);
+        assert_eq!(config.derivative_filter, DerivativeFilter::None);
     }
 
     #[test]
@@ -174,6 +228,7 @@ mod tests {
         assert_eq!(config.integral_min, FloatType::NEG_INFINITY);
         assert_eq!(config.integral_max, FloatType::INFINITY);
         assert_eq!(config.anti_windup, AntiWindup::None);
+        assert_eq!(config.derivative_filter, DerivativeFilter::None);
     }
 
     #[test]
@@ -187,5 +242,35 @@ mod tests {
         assert_eq!(config.integral_min, FloatType::NEG_INFINITY);
         assert_eq!(config.integral_max, FloatType::INFINITY);
         assert_eq!(config.anti_windup, AntiWindup::None);
+        assert_eq!(config.derivative_filter, DerivativeFilter::None);
+    }
+
+    #[test]
+    fn test_with_derivative_filter_hz() {
+        let config = Config::new(1.0, 0.5, 0.1).with_derivative_filter_hz(120.0);
+        assert_eq!(config.derivative_filter, DerivativeFilter::first_order(120.0));
+        let config = config.with_derivative_filter_hz(-10.0);
+        assert_eq!(config.derivative_filter, DerivativeFilter::None);
+    }
+
+    #[test]
+    fn test_with_derivative_filter_variants() {
+        let config = Config::new(1.0, 0.5, 0.1)
+            .with_derivative_filter(DerivativeFilter::second_order(80.0, 0.8));
+        assert_eq!(
+            config.derivative_filter,
+            DerivativeFilter::SecondOrder {
+                cutoff_hz: 80.0,
+                q: 0.8
+            }
+        );
+        let config = config.with_derivative_filter(DerivativeFilter::notch(60.0, 3.0));
+        assert_eq!(
+            config.derivative_filter,
+            DerivativeFilter::Notch {
+                center_hz: 60.0,
+                q: 3.0
+            }
+        );
     }
 }
