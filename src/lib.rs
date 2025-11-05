@@ -10,6 +10,7 @@
 //! - PI-D Control where the Derivative action is based on the Process Variable (PV) ([`pi_d`] module)
 //! - I-PD Control where both Proportional and Derivative actions are based on the Process Variable (PV) ([`i_pd`] module)
 //! - Customizable PID gains and limits ([`config`] module)
+//! - Integrator protection via configurable anti-windup strategies
 //!
 //! ## Usage
 //! To use, implement the [`PidController`] trait for your controller.
@@ -87,6 +88,28 @@ pub mod vel_pid;
 pub type PidGain = config::Gain;
 /// Type alias for [PID configuration](config::Config).
 pub type PidConfig = config::Config;
+/// Re-export of [`config::AntiWindup`] for configuring integrator protection.
+pub use crate::config::AntiWindup;
+
+/// Snapshot of the most recent PID step, suitable for telemetry or debugging.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PidState {
+    pub set_point: FloatType,
+    pub measurement: FloatType,
+    pub error: FloatType,
+    pub p_term: FloatType,
+    pub i_term: FloatType,
+    pub d_term: FloatType,
+    pub unsaturated_output: FloatType,
+    pub output: FloatType,
+    pub saturated: bool,
+    pub integrator: FloatType,
+    pub derivative_raw: FloatType,
+    pub derivative_filtered: FloatType,
+    pub delta_output: FloatType,
+    pub dt: FloatType,
+    pub anti_windup_applied: bool,
+}
 
 pub use crate::i_pd::Ipd;
 pub use crate::pi_d::PiD;
@@ -116,6 +139,17 @@ pub trait PidController {
     /// ```
     fn update(&mut self, set_point: FloatType, actual: FloatType, dt: FloatType) -> FloatType;
 
+    /// Updates the controller and returns both the output and the computed state snapshot.
+    fn update_with_state(
+        &mut self,
+        set_point: FloatType,
+        actual: FloatType,
+        dt: FloatType,
+    ) -> (FloatType, PidState) {
+        let output = self.update(set_point, actual, dt);
+        (output, self.state())
+    }
+
     /// Resets the controller's configuration to the specified configuration.
     /// ```
     /// use advanced_pid::{prelude::*, Pid, PidConfig};
@@ -129,5 +163,10 @@ pub trait PidController {
         Self: core::marker::Sized,
     {
         *self = Self::new(config);
+    }
+
+    /// Returns the state captured during the most recent update.
+    fn state(&self) -> PidState {
+        PidState::default()
     }
 }

@@ -22,6 +22,7 @@
     - Derivative action based on PV (PI-D)
     - Proportional action based on PV (I-PD)
 - Customizable PID gains and limits
+- Anti-windup strategies (conditional, integral clamping, back-calculation) with integrator limits
 - `no_std` support
 - User-friendly with the PidController trait
 - Includes a simulation example
@@ -80,6 +81,22 @@ fn main() {
     println!("{:5.2}", pid.update(target, 0.0, dt));
     println!("{:5.2}", pid.update(target, 0.1, dt));
     println!("{:5.2}", pid.update(target, 0.3, dt));
+}
+```
+
+[Example of Anti-Windup Configuration](examples/pid_anti_windup.rs)
+
+```rust
+use advanced_pid::{prelude::*, AntiWindup, Pid, PidConfig};
+
+fn main() {
+    let config = PidConfig::new(0.3, 0.8, 0.0)
+        .with_limits(-1.0, 1.0)
+        .with_anti_windup(AntiWindup::Conditional);
+    let mut pid = Pid::new(config);
+
+    println!("{:5.2}", pid.update(5.0, 0.0, 1.0)); // saturated
+    println!("{:5.2}", pid.update(0.0, 0.0, 1.0)); // recovers without windup
 }
 ```
 

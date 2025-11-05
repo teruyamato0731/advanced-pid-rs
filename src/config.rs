@@ -25,12 +25,34 @@ pub struct Gain {
     pub kd: FloatType,
 }
 
-/// `Config` holds a [`Gain`] and also provides optional limits for the controller output.
+/// `AntiWindup` enumerates strategies to keep the integrator bounded when the controller output saturates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AntiWindup {
+    /// No anti-windup logic. Integrator always accumulates.
+    None,
+    /// Clamp the integrator between user-defined limits.
+    ClampIntegral,
+    /// Pause or reverse integration when the output is saturated.
+    Conditional,
+    /// Feed the saturation error back into the integrator.
+    BackCalculation { gain: FloatType },
+}
+
+impl Default for AntiWindup {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+/// `Config` holds a [`Gain`] and also provides optional limits for the controller output and integrator.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub gain: Gain,
     pub min: FloatType,
     pub max: FloatType,
+    pub integral_min: FloatType,
+    pub integral_max: FloatType,
+    pub anti_windup: AntiWindup,
 }
 
 impl Default for Config {
@@ -39,6 +61,9 @@ impl Default for Config {
             gain: Default::default(),
             min: FloatType::NEG_INFINITY,
             max: FloatType::INFINITY,
+            integral_min: FloatType::NEG_INFINITY,
+            integral_max: FloatType::INFINITY,
+            anti_windup: AntiWindup::default(),
         }
     }
 }
@@ -55,6 +80,23 @@ impl Config {
     /// Returns a new `Config` with the specified limits.
     pub fn with_limits(self, min: FloatType, max: FloatType) -> Self {
         Self { min, max, ..self }
+    }
+
+    /// Returns a new `Config` with the specified integrator limits.
+    pub fn with_integral_limits(self, min: FloatType, max: FloatType) -> Self {
+        Self {
+            integral_min: min,
+            integral_max: max,
+            ..self
+        }
+    }
+
+    /// Returns a new `Config` with the specified anti-windup strategy.
+    pub fn with_anti_windup(self, anti_windup: AntiWindup) -> Self {
+        Self {
+            anti_windup,
+            ..self
+        }
     }
 }
 
@@ -98,6 +140,22 @@ mod tests {
         assert_eq!(config.gain.kd, 0.1);
         assert_eq!(config.min, -2.0);
         assert_eq!(config.max, 2.0);
+        assert_eq!(config.integral_min, FloatType::NEG_INFINITY);
+        assert_eq!(config.integral_max, FloatType::INFINITY);
+        assert_eq!(config.anti_windup, AntiWindup::None);
+    }
+
+    #[test]
+    fn test_config_with_integral_limits() {
+        let config = Config::new(1.0, 0.5, 0.1).with_integral_limits(-3.0, 3.0);
+        assert_eq!(config.integral_min, -3.0);
+        assert_eq!(config.integral_max, 3.0);
+    }
+
+    #[test]
+    fn test_config_with_anti_windup() {
+        let config = Config::new(1.0, 0.5, 0.1).with_anti_windup(AntiWindup::ClampIntegral);
+        assert_eq!(config.anti_windup, AntiWindup::ClampIntegral);
     }
 
     #[test]
@@ -113,6 +171,9 @@ mod tests {
         assert_eq!(config.gain.kd, 0.1);
         assert_eq!(config.min, FloatType::NEG_INFINITY);
         assert_eq!(config.max, FloatType::INFINITY);
+        assert_eq!(config.integral_min, FloatType::NEG_INFINITY);
+        assert_eq!(config.integral_max, FloatType::INFINITY);
+        assert_eq!(config.anti_windup, AntiWindup::None);
     }
 
     #[test]
@@ -123,5 +184,8 @@ mod tests {
         assert_eq!(config.gain.kd, 0.0);
         assert_eq!(config.min, FloatType::NEG_INFINITY);
         assert_eq!(config.max, FloatType::INFINITY);
+        assert_eq!(config.integral_min, FloatType::NEG_INFINITY);
+        assert_eq!(config.integral_max, FloatType::INFINITY);
+        assert_eq!(config.anti_windup, AntiWindup::None);
     }
 }
